@@ -1,0 +1,32 @@
+name: ci
+# Gitea Actions (in-cluster runner, linux/amd64). Gitea reads .gitea/workflows and then ignores
+# .github/workflows, which stays for GitHub. The kind end-to-end test (.github/workflows/e2e.yml)
+# is too heavy for the small runner nodes and runs on GitHub only.
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Keep in step with the test job in release.yml.
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with: { components: clippy }
+      # Gitea's built-in cache server backs actions/cache. The shared key lets release.yml reuse it.
+      - uses: Swatinem/rust-cache@v2
+        with: { shared-key: test }
+      - run: cargo test --workspace --locked
+      - run: cargo clippy --workspace --all-targets --locked
+      - name: CRD is up to date
+        run: |
+          cargo run -q -p cubeharbor -- crd > /tmp/crd.yaml
+          diff -u charts/cubeharbor/crds/minecraftservers.yaml /tmp/crd.yaml
+      - uses: azure/setup-helm@v5
+      - run: helm lint charts/cubeharbor && helm template t charts/cubeharbor > /dev/null

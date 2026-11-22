@@ -8,6 +8,8 @@ All notable changes are listed here. The format follows
 
 ### Added
 
+* Gitea Actions workflows (`.gitea/workflows/`): CI on every push, `:main` images from
+  `main`, and releases to the Gitea registry from `v*` tags. See CONTRIBUTING.
 * Optional Cloudflare DNS updates for home installs with a changing public IP
   (`cloudflareDdns.enabled`, off by default). The operator looks up its public IPv4 every
   `interval` (5m). When it changed, and once an hour to repair edits made in Cloudflare, it

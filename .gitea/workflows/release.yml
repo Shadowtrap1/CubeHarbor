@@ -1,0 +1,69 @@
+name: release
+# Tag vX.Y.Z -> images git.esteelhammer.com/evan/cubeharbor-*:X.Y.Z (linux/amd64) and the chart
+# oci://git.esteelhammer.com/evan/charts/cubeharbor version X.Y.Z, whose image.registry points
+# at those images. REGISTRY_TOKEN: a token of the user evan with write:package (GITEA_TOKEN
+# can't push packages in Gitea 1.27).
+on:
+  push:
+    tags: ["v*"]
+
+env:
+  REGISTRY_HOST: git.esteelhammer.com
+  REGISTRY: git.esteelhammer.com/evan
+  REGISTRY_USER: evan
+
+jobs:
+  # Same as the test job in ci.yml.
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with: { components: clippy }
+      - uses: Swatinem/rust-cache@v2
+        with: { shared-key: test }
+      - run: cargo test --workspace --locked
+      - run: cargo clippy --workspace --all-targets --locked
+      - name: CRD is up to date
+        run: |
+          cargo run -q -p cubeharbor -- crd > /tmp/crd.yaml
+          diff -u charts/cubeharbor/crds/minecraftservers.yaml /tmp/crd.yaml
+      - uses: azure/setup-helm@v5
+      - run: helm lint charts/cubeharbor && helm template t charts/cubeharbor > /dev/null
+
+  images:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      # The docker driver builds in the runner's (dind) daemon, so BuildKit's layer cache and the
+      # Dockerfile's cargo cache mounts survive between runs.
+      - uses: docker/setup-buildx-action@v4
+        with: { driver: docker }
+      - uses: docker/login-action@v4
+        with: { registry: "${{ env.REGISTRY_HOST }}", username: "${{ env.REGISTRY_USER }}", password: "${{ secrets.REGISTRY_TOKEN }}" }
+      - name: Build and push
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          export TAG=${TAG#v}
+          docker buildx bake --push --set '*.platform=linux/amd64'
+
+  chart:
+    needs: images
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: azure/setup-helm@v5
+      - name: Package and push
+        env:
+          TAG: ${{ github.ref_name }}
+          TOKEN: ${{ secrets.REGISTRY_TOKEN }}
+        run: |
+          set -eu
+          version=${TAG#v}
+          echo "$TOKEN" | helm registry login "$REGISTRY_HOST" -u "$REGISTRY_USER" --password-stdin
+          # Images default to this registry, and the tag to the chart's appVersion.
+          sed -i "s|^  registry: .*|  registry: $REGISTRY|" charts/cubeharbor/values.yaml
+          helm package charts/cubeharbor --version "$version" --app-version "$version" -d /tmp/chart
+          helm push "/tmp/chart/cubeharbor-$version.tgz" "oci://$REGISTRY/charts"
