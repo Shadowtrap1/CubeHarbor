@@ -115,6 +115,26 @@ pub struct Config {
     #[arg(skip)]
     pub server_pod: ServerPodDefaults,
 
+    /// Servers outside the cluster that the gateway routes to, as JSON (see
+    /// `cubeharbor_core::external`). Their ports go on the gateway ports Service and are never
+    /// allocated to MinecraftServers; their hostnames can't be claimed by one either.
+    #[arg(long, env = "EXTERNAL_SERVERS", default_value = "")]
+    pub external_servers: String,
+    /// Parsed `external_servers` (filled in by `Config::load`).
+    #[arg(skip)]
+    pub external: Vec<cubeharbor_core::external::ExternalServer>,
+
+    /// Publish each server's hostnames as an external-dns `DNSEndpoint` (externaldns.k8s.io).
+    #[arg(long, env = "EXTERNAL_DNS", default_value_t = false, action = clap::ArgAction::Set, value_parser = clap::builder::BoolishValueParser::new())]
+    pub external_dns: bool,
+    /// CNAME target for every server hostname (e.g. your DDNS name). Empty = no CNAME.
+    #[arg(long, env = "EXTERNAL_DNS_TARGET", default_value = "")]
+    pub external_dns_target: String,
+    /// Public Java port: when set, each hostname also gets `_minecraft._tcp.<host>` SRV pointing
+    /// at it, so players join by name on a port other than 25565 (0 = no SRV records).
+    #[arg(long, env = "EXTERNAL_DNS_SRV_PORT", default_value_t = 0)]
+    pub external_dns_srv_port: u16,
+
     /// `ipFamilyPolicy` of the gateway ports Service (`SingleStack`, `PreferDualStack`,
     /// `RequireDualStack`). Cluster default when empty.
     #[arg(long, env = "GATEWAY_IP_FAMILY_POLICY", default_value = "")]
@@ -195,6 +215,7 @@ impl Config {
         let mut cfg = Self::parse();
         cfg.server_pod = serde_json::from_str(&cfg.server_pod_defaults)
             .map_err(|e| anyhow::anyhow!("SERVER_POD_DEFAULTS is not valid: {e}"))?;
+        cfg.external = cubeharbor_core::external::parse(&cfg.external_servers)?;
         let (lo, hi) = cfg.port_range();
         if cfg.gateway_service_type == "NodePort" && (lo < 30000 || hi > 32767) {
             tracing::warn!(

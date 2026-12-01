@@ -6,8 +6,19 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-01
+
 ### Added
 
+* Server DNS through external-dns (`externalDns.enabled`): the operator writes one `DNSEndpoint`
+  per server with a CNAME to `target` and, with `srvPort`, a `_minecraft._tcp` SRV record, so
+  players join by name when the router forwards a port other than 25565 to the gateway. Needs
+  external-dns with the `crd` source and SRV in its managed record types. See "DNS setup".
+* Servers outside the cluster behind the gateway (`gateway.externalServers`): hostnames routed
+  to a fixed `host:port` before any MinecraftServer, and fixed TCP/UDP ports (voice chat, Bedrock)
+  forwarded to it. The operator puts those ports on the gateway ports Service, keeps them out of
+  the allocation pool, and withholds their hostnames from MinecraftServers. Players get an
+  "offline" status when the server doesn't answer. See "Servers outside the cluster" in the README.
 * Gitea Actions workflows (`.gitea/workflows/`): CI on every push, `:main` images from
   `main`, and releases to the Gitea registry from `v*` tags. See CONTRIBUTING.
 * Optional Cloudflare DNS updates for home installs with a changing public IP

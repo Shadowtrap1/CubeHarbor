@@ -4,6 +4,7 @@ pub mod cidr;
 pub mod compose;
 pub mod crd;
 pub mod defaults;
+pub mod external;
 pub mod java;
 pub mod plan;
 pub mod protocol;

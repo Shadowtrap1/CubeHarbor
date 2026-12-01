@@ -12,7 +12,7 @@ use cubeharbor_core::sources::{Http, resolve};
 use k8s_openapi::api::apps::v1::StatefulSet;
 use k8s_openapi::api::core::v1::{ConfigMap, Pod, Secret, Service};
 use k8s_openapi::api::networking::v1::{Ingress, NetworkPolicy};
-use kube::api::{Api, ListParams, Patch, PatchParams};
+use kube::api::{Api, ApiResource, DynamicObject, GroupVersionKind, ListParams, Patch, PatchParams};
 use kube::runtime::controller::Action;
 use kube::{Client, Resource, ResourceExt};
 use serde::de::DeserializeOwned;
@@ -191,7 +191,22 @@ async fn reconcile_inner(mcs: &MinecraftServer, ctx: &Ctx, ns: &str, name: &str,
             tracing::warn!("{ns}/{name}: {}", conflicts.message());
             routing_conflict = Some(conflicts.message());
         }
-        let mut used = Used::new();
+        // The gateway routes external servers' hostnames first, so a server can't have them.
+        let taken: Vec<String> = status
+            .hostnames
+            .iter()
+            .filter_map(|h| cubeharbor_core::external::route(&cfg.external, h).map(|e| format!("{h} (external/{})", e.name)))
+            .collect();
+        if !taken.is_empty() {
+            status.hostnames.retain(|h| cubeharbor_core::external::route(&cfg.external, h).is_none());
+            let msg = format!("hostnames used by external servers: {}", taken.join(", "));
+            tracing::warn!("{ns}/{name}: {msg}");
+            routing_conflict = Some(match routing_conflict {
+                Some(m) => format!("{m}; {msg}"),
+                None => msg,
+            });
+        }
+        let mut used: Used = cubeharbor_core::external::used_ports(&cfg.external).into_iter().collect();
         for other in servers {
             if other.namespace().as_deref() == Some(ns) && other.name_any() == name {
                 continue;
@@ -320,6 +335,13 @@ async fn reconcile_inner(mcs: &MinecraftServer, ctx: &Ctx, ns: &str, name: &str,
     // Ports that were removed, renamed or moved to another host leave their Ingress behind.
     prune(&ing_api, mcs, &wanted_ingresses).await?;
 
+    // 10b. Public DNS through external-dns. Never fails the reconcile: DNS is best effort.
+    if cfg.external_dns
+        && let Err(e) = apply_dns_endpoint(client, mcs, &status.hostnames, cfg).await
+    {
+        tracing::warn!("{ns}/{name}: DNSEndpoint: {e:#}");
+    }
+
     // 11. Status.
     (status.phase, status.message) = if spec.paused {
         (Phase::Stopped, None)
@@ -423,6 +445,31 @@ fn gateway_service_ports<'a>(allocations: impl Iterator<Item = &'a PortAllocatio
     ports
 }
 
+/// Apply the server's DNSEndpoint. Without external-dns' CRD this logs a warning and does nothing.
+async fn apply_dns_endpoint(client: &Client, mcs: &MinecraftServer, hostnames: &[String], cfg: &Config) -> Result<()> {
+    let ar = ApiResource::from_gvk_with_plural(&GroupVersionKind::gvk("externaldns.k8s.io", "v1alpha1", "DNSEndpoint"), "dnsendpoints");
+    let api: Api<DynamicObject> = Api::namespaced_with(client.clone(), &mcs.namespace().unwrap_or_default(), &ar);
+    let name = mcs.name_any();
+    let existing = match api.get_opt(&name).await {
+        Ok(e) => e,
+        // The kind isn't served: external-dns' CRD isn't installed.
+        Err(kube::Error::Api(s)) if s.is_not_found() => {
+            tracing::warn!("DNSEndpoint CRD (externaldns.k8s.io/v1alpha1) not found; install external-dns' CRD or turn externalDns off");
+            return Ok(());
+        }
+        Err(e) => return Err(e.into()),
+    };
+    let uid = mcs.uid().unwrap_or_default();
+    if let Some(obj) = existing
+        && !obj.owner_references().iter().any(|o| o.uid == uid)
+    {
+        anyhow::bail!("DNSEndpoint {name} exists and is not ours; leaving it alone");
+    }
+    let obj = resources::dns_endpoint(mcs, hostnames, cfg)?;
+    api.patch(&name, &PatchParams::apply(labels::FIELD_MANAGER).force(), &Patch::Apply(&obj)).await?;
+    Ok(())
+}
+
 fn placeholder_port(port: u16) -> serde_json::Value {
     json!({ "name": "placeholder", "port": port, "targetPort": port, "protocol": "TCP" })
 }
@@ -432,7 +479,13 @@ pub async fn sync_gateway_ports(ctx: &Ctx) -> Result<()> {
     let cfg = &ctx.cfg;
     let all: Api<MinecraftServer> = Api::all(ctx.client.clone());
     let servers = all.list(&ListParams::default()).await?;
-    let allocations = servers.iter().flat_map(|m| m.status.iter().flat_map(|s| &s.allocations));
+    let external: Vec<PortAllocation> = cfg
+        .external
+        .iter()
+        .flat_map(|s| &s.ports)
+        .map(|p| PortAllocation { name: p.name.clone(), protocol: p.protocol, container_port: p.public_port, public_port: p.public_port })
+        .collect();
+    let allocations = external.iter().chain(servers.iter().flat_map(|m| m.status.iter().flat_map(|s| &s.allocations)));
     let mut ports = gateway_service_ports(allocations);
     let api: Api<Service> = Api::namespaced(ctx.client.clone(), &cfg.gateway_namespace);
     if ports.is_empty() {

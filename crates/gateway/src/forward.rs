@@ -29,10 +29,24 @@ pub async fn run(state: Arc<State>) {
     loop {
         tick.tick().await;
         let mut desired: HashMap<(u16, Protocol), Target> = HashMap::new();
+        // External servers' ports are fixed; the operator keeps them out of the allocation pool.
+        for s in &state.external {
+            for p in &s.ports {
+                desired.insert(
+                    (p.public_port, p.protocol),
+                    Target { backend: p.target.clone(), owner: format!("external/{} {}", s.name, p.name) },
+                );
+            }
+        }
         for s in state.servers.state() {
             let Some(st) = &s.status else { continue };
             let Some(svc) = &st.service else { continue };
             for a in &st.allocations {
+                if desired.contains_key(&(a.public_port, a.protocol)) {
+                    // Allocated before the external server claimed the port; the external one keeps it.
+                    tracing::debug!("port {}/{} of {} is taken by an external server", a.public_port, a.protocol.as_str(), s.name_any());
+                    continue;
+                }
                 desired.insert(
                     (a.public_port, a.protocol),
                     Target {

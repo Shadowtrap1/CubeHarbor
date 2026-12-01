@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use cubeharbor_core::crd::{MINECRAFT_PORT, MinecraftServer, Phase, claim_order};
+use cubeharbor_core::external::ExternalServer;
 use cubeharbor_core::protocol::{self, Handshake};
 use k8s_openapi::api::core::v1::ConfigMap;
 use kube::api::{Api, Patch, PatchParams};
@@ -57,6 +58,9 @@ async fn handle(state: Arc<State>, mut client: TcpStream, mut peer: SocketAddr) 
     let hs = tokio::time::timeout(Duration::from_secs(5), read_handshake(&mut client, &mut buf))
         .await
         .context("handshake timeout")??;
+    if let Some(ext) = cubeharbor_core::external::route(&state.external, &hs.host) {
+        return external(ext, client, peer, &hs, &buf, state.idle_timeout()).await;
+    }
     let servers = state.servers.state();
     let Some(server) = route(&servers, &hs.host) else {
         tracing::info!("{peer}: no server for host `{}`", hs.host);
@@ -85,6 +89,37 @@ async fn handle(state: Arc<State>, mut client: TcpStream, mut peer: SocketAddr) 
     }
     upstream.write_all(&buf).await?;
     crate::pipe::relay(&mut client, &mut upstream, state.idle_timeout()).await?;
+    Ok(())
+}
+
+/// Relay to a server outside the cluster. It can't be woken, so when it doesn't answer, players
+/// get an "offline" status instead of a hanging connection.
+async fn external(
+    ext: &ExternalServer,
+    mut client: TcpStream,
+    peer: SocketAddr,
+    hs: &Handshake,
+    buf: &[u8],
+    idle: Option<Duration>,
+) -> Result<()> {
+    let mut upstream = match tokio::time::timeout(Duration::from_secs(5), TcpStream::connect(&ext.address)).await {
+        Ok(Ok(s)) => s,
+        r => {
+            let why = r.map_or_else(|_| "no answer within 5s".to_string(), |r| r.err().map(|e| e.to_string()).unwrap_or_default());
+            tracing::warn!("{peer}: external server {} ({}) unreachable: {why}", ext.name, ext.address);
+            return offline_reply(&mut client, hs, buf, "§cServer is offline", "The server is not reachable right now. Try again soon.").await;
+        }
+    };
+    upstream.set_nodelay(true)?;
+    if hs.next_state != 1 {
+        tracing::info!("{peer} -> external/{} ({})", ext.name, hs.host);
+    }
+    if ext.proxy_protocol {
+        let local = client.local_addr()?;
+        upstream.write_all(&protocol::proxy_v2_header(peer, local)).await?;
+    }
+    upstream.write_all(buf).await?;
+    crate::pipe::relay(&mut client, &mut upstream, idle).await?;
     Ok(())
 }
 
@@ -295,6 +330,53 @@ mod tests {
         let pkt = protocol::read_packet(&mut c, 4096).await.unwrap();
         assert_eq!(pkt[0], 0x00);
         assert!(String::from_utf8_lossy(&pkt).contains("waking up"));
+    }
+
+    fn ext(address: String) -> ExternalServer {
+        ExternalServer { name: "survival".into(), hostnames: vec!["mc.test".into()], address, proxy_protocol: false, ports: vec![] }
+    }
+
+    /// Serve one gateway connection for an external server.
+    async fn gateway_for(server: ExternalServer) -> SocketAddr {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut s, peer) = listener.accept().await.unwrap();
+            let mut buf = vec![];
+            let hs = read_handshake(&mut s, &mut buf).await.unwrap();
+            external(&server, s, peer, &hs, &buf, None).await.unwrap();
+        });
+        addr
+    }
+
+    /// The handshake reaches the external server unchanged, and traffic flows both ways.
+    #[tokio::test]
+    async fn external_server_is_relayed() {
+        let backend = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let backend_addr = backend.local_addr().unwrap();
+        let hs = protocol::encode_handshake(767, "mc.test", 25565, 2);
+        let expected = hs.clone();
+        tokio::spawn(async move {
+            let (mut s, _) = backend.accept().await.unwrap();
+            let mut got = vec![0u8; expected.len()];
+            s.read_exact(&mut got).await.unwrap();
+            assert_eq!(got, expected);
+            s.write_all(b"hello").await.unwrap();
+        });
+        let mut c = TcpStream::connect(gateway_for(ext(backend_addr.to_string())).await).await.unwrap();
+        c.write_all(&hs).await.unwrap();
+        let mut reply = [0u8; 5];
+        c.read_exact(&mut reply).await.unwrap();
+        assert_eq!(&reply, b"hello");
+    }
+
+    /// An external server that is down gets an offline status, not a dropped connection.
+    #[tokio::test]
+    async fn external_server_down_answers_offline() {
+        let closed = TcpListener::bind("127.0.0.1:0").await.unwrap().local_addr().unwrap();
+        let gw = gateway_for(ext(closed.to_string())).await;
+        let status = protocol::ping(&gw.to_string(), "mc.test", 25565).await.unwrap();
+        assert_eq!(status.version.unwrap().name, "cubeharbor");
     }
 
     #[test]

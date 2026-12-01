@@ -11,6 +11,7 @@ use cubeharbor_core::plan::{GeyserPlan, InstallPlan, VoicePlan, hash_json};
 use k8s_openapi::api::apps::v1::StatefulSet;
 use k8s_openapi::api::core::v1::{ConfigMap, Secret, Service};
 use k8s_openapi::api::networking::v1::{Ingress, NetworkPolicy};
+use kube::api::DynamicObject;
 use kube::{Resource, ResourceExt};
 use serde_json::{Value, json};
 
@@ -35,6 +36,37 @@ fn meta(mcs: &MinecraftServer, name: String) -> Value {
         "labels": common_labels(&mcs.name_any()),
         "ownerReferences": [mcs.controller_owner_ref(&())],
     })
+}
+
+/// external-dns `DNSEndpoint` records for a server's hostnames: a CNAME to `target` (when set)
+/// and an SRV record for `srv_port` (when non-zero). The SRV target is the hostname itself:
+/// clients send the SRV target as the handshake host, and that is what the gateway routes on.
+/// It is absolute (trailing dot), which external-dns requires of SRV targets.
+pub fn dns_endpoints(hostnames: &[String], target: &str, srv_port: u16) -> Vec<Value> {
+    let mut out = vec![];
+    for h in hostnames.iter().filter(|h| !h.is_empty() && !h.contains('*')) {
+        if !target.is_empty() {
+            out.push(json!({ "dnsName": h, "recordType": "CNAME", "targets": [target], "recordTTL": 300 }));
+        }
+        if srv_port > 0 {
+            out.push(json!({
+                "dnsName": format!("_minecraft._tcp.{h}"),
+                "recordType": "SRV",
+                "targets": [format!("0 0 {srv_port} {h}.")],
+                "recordTTL": 300,
+            }));
+        }
+    }
+    out
+}
+
+pub fn dns_endpoint(mcs: &MinecraftServer, hostnames: &[String], cfg: &Config) -> Result<DynamicObject> {
+    Ok(serde_json::from_value(json!({
+        "apiVersion": "externaldns.k8s.io/v1alpha1",
+        "kind": "DNSEndpoint",
+        "metadata": meta(mcs, mcs.name_any()),
+        "spec": { "endpoints": dns_endpoints(hostnames, &cfg.external_dns_target, cfg.external_dns_srv_port) },
+    }))?)
 }
 
 pub fn secret_name(mcs: &MinecraftServer) -> String {
@@ -622,5 +654,43 @@ mod tests {
         assert_eq!(quantity_mib("10240Mi"), Some(10240));
         assert_eq!(quantity_mib("1G"), Some(953));
         assert_eq!(quantity_mib("lots"), None);
+    }
+}
+
+#[cfg(test)]
+mod dns_tests {
+    use super::dns_endpoints;
+
+    fn names(hosts: &[&str], target: &str, port: u16) -> Vec<(String, String, String)> {
+        let hosts: Vec<String> = hosts.iter().map(|h| h.to_string()).collect();
+        dns_endpoints(&hosts, target, port)
+            .iter()
+            .map(|e| (e["dnsName"].as_str().unwrap().into(), e["recordType"].as_str().unwrap().into(), e["targets"][0].as_str().unwrap().into()))
+            .collect()
+    }
+
+    #[test]
+    fn cname_and_srv() {
+        assert_eq!(
+            names(&["big.mc.example.com"], "home.example.com", 25566),
+            [
+                ("big.mc.example.com".into(), "CNAME".into(), "home.example.com".into()),
+                ("_minecraft._tcp.big.mc.example.com".into(), "SRV".into(), "0 0 25566 big.mc.example.com.".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn srv_only_and_cname_only() {
+        assert_eq!(names(&["a.test"], "", 25566), [("_minecraft._tcp.a.test".into(), "SRV".into(), "0 0 25566 a.test.".into())]);
+        assert_eq!(names(&["a.test"], "home.test", 0), [("a.test".into(), "CNAME".into(), "home.test".into())]);
+        assert!(names(&["a.test"], "", 0).is_empty());
+    }
+
+    /// Wildcards and empty names are skipped; status hostnames are already normalized.
+    #[test]
+    fn skips_wildcards() {
+        assert_eq!(names(&["*.mc.test", "", "b.mc.test"], "h.test", 0), [("b.mc.test".into(), "CNAME".into(), "h.test".into())]);
+        assert_eq!(dns_endpoints(&["b.mc.test".into()], "h.test", 0)[0]["recordTTL"], 300);
     }
 }

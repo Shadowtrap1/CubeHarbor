@@ -115,6 +115,7 @@ spec:
             - { name: BASE_DOMAIN, value: {{ .Values.minecraft.baseDomain | quote }} }
             - { name: PUBLIC_HOST, value: {{ .Values.minecraft.publicHost | quote }} }
             - { name: PORT_RANGE, value: {{ .Values.minecraft.portRange | quote }} }
+            - { name: EXTERNAL_SERVERS, value: {{ .Values.gateway.externalServers | default list | toJson | quote }} }
             - { name: ACCEPT_EULA, value: {{ .Values.minecraft.acceptEula | quote }} }
             - { name: DOWNLOAD_CONCURRENCY, value: {{ .Values.minecraft.downloadConcurrency | quote }} }
             - { name: WATCH_NAMESPACE, value: {{ .Values.minecraft.watchNamespace | quote }} }
@@ -147,6 +148,14 @@ spec:
             - { name: DASHBOARD_NAMESPACE, value: {{ .Release.Namespace | quote }} }
             - { name: DASHBOARD_SELECTOR, value: {{ printf "app.kubernetes.io/name=cubeharbor,app.kubernetes.io/instance=%s,app.kubernetes.io/component=dashboard" .Release.Name | quote }} }
             {{- include "cubeharbor.curseforgeEnv" . | nindent 12 }}
+            {{- with .Values.externalDns }}
+            {{- if .enabled }}
+            {{- if not (or .target (gt (int .srvPort) 0)) }}{{ fail "externalDns: set target, srvPort or both" }}{{ end }}
+            - { name: EXTERNAL_DNS, value: "true" }
+            - { name: EXTERNAL_DNS_TARGET, value: {{ .target | quote }} }
+            - { name: EXTERNAL_DNS_SRV_PORT, value: {{ .srvPort | int | quote }} }
+            {{- end }}
+            {{- end }}
             {{- with .Values.cloudflareDdns }}
             {{- if .enabled }}
             {{- if not .existingSecret }}{{ fail "cloudflareDdns.existingSecret is required: a Secret holding the Cloudflare API token" }}{{ end }}

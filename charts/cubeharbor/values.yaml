@@ -81,6 +81,21 @@ curseforge:
   # -- Or reference an existing secret with key `apiKey`.
   existingSecret: ""
 
+externalDns:
+  # Publish each server's hostnames through external-dns (https://github.com/kubernetes-sigs/external-dns):
+  # the operator writes one `DNSEndpoint` per server (owned by it, removed with it), and your
+  # external-dns writes the records to your DNS provider. For home setups where the router
+  # forwards another public port to the gateway (25565 belongs to something else): players
+  # still join by name, the SRV record supplies the port. external-dns must run with the `crd`
+  # source and SRV in its managed record types (`--managed-record-types=A,CNAME,SRV`).
+  enabled: false
+  # -- CNAME target for every server hostname, e.g. a DDNS name that follows your public IP.
+  # Empty: no CNAME (you publish the names another way).
+  target: ""
+  # -- Public Java port: each hostname also gets `_minecraft._tcp.<host>` SRV -> `<host>:<srvPort>`.
+  # 0: no SRV records.
+  srvPort: 0
+
 cloudflareDdns:
   # Keep Cloudflare DNS records pointed at your public IPv4 address, for home installs whose ISP
   # changes it. The operator looks the address up every `interval` and only calls Cloudflare when
@@ -190,6 +205,20 @@ gateway:
   # -- Concurrent connections on the Minecraft port, and on all forwarded TCP ports together.
   maxConnections: 4096
   maxForwardConnections: 1024
+  # -- Minecraft servers outside the cluster (a Docker container, another machine) that players
+  # reach through the gateway like the others. Their hostnames are routed on the Java port
+  # (before any MinecraftServer's) and their ports are forwarded on the fixed public `port`, added
+  # to the gateway ports Service and never allocated to cluster servers. Keep those ports outside
+  # minecraft.portRange. Pods must be able to reach `address` and each `target`. When the server
+  # doesn't answer, players see "Server is offline" (it can't be woken like cluster servers).
+  externalServers: []
+  #  - name: survival
+  #    hostnames: [play.example.com]
+  #    address: 192.168.1.50:25565          # host:port of the server's Java port
+  #    proxyProtocol: false                 # send PROXY v2 (the server must expect it)
+  #    ports:
+  #      - { name: voice, protocol: UDP, port: 24454 }                       # -> 192.168.1.50:24454
+  #      - { name: map, protocol: TCP, port: 8100, target: 192.168.1.50:8123 }
   resources:
     requests: { cpu: 50m, memory: 32Mi }
     limits: { memory: 256Mi }

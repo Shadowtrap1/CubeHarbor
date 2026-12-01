@@ -269,6 +269,26 @@ helm upgrade cubeharbor oci://ghcr.io/shadowtrap1/charts/cubeharbor -n cubeharbo
 
 Look for `dns:` lines in `kubectl -n cubeharbor logs deploy/cubeharbor-operator` to see what it did.
 
+### Records through external-dns (and SRV for a non-standard port)
+
+If you already run [external-dns](https://github.com/kubernetes-sigs/external-dns), the
+operator can hand it each server's records instead (`externalDns.enabled`). For every server it
+writes a `DNSEndpoint` named after the server, which is deleted with it:
+
+```yaml
+externalDns:
+  enabled: true
+  target: home.example.com   # CNAME for each hostname, e.g. your DDNS name
+  srvPort: 25566             # SRV _minecraft._tcp.<host> -> <host>:25566
+```
+
+`srvPort` is for home setups where 25565 is forwarded somewhere else and the router forwards
+another public port to the gateway: Minecraft looks up the SRV record, so players still type
+only the name. The SRV target is the hostname itself because clients send it as the handshake
+host, which the gateway routes on. external-dns must watch the `crd` source and manage SRV
+(`--managed-record-types=A,CNAME,SRV` or your list plus SRV). Without the `DNSEndpoint` CRD the
+operator logs a warning and carries on.
+
 ## Compose files
 
 A compose file describes a set of servers. Every field of the `MinecraftServer` spec is
@@ -400,6 +420,36 @@ curl -H "Authorization: Bearer $TOKEN" --data-binary @network.yaml 'https://cube
   sends PROXY to the gateway, set `gateway.acceptProxyProtocol`.
 * **Sleeping servers** still show up in the server list ("Sleeping — join to wake it up").
   When someone joins, the gateway starts the server and tells the player to retry in a minute.
+
+### Servers outside the cluster
+
+A server that runs somewhere else (a Docker container, another machine) can sit behind the same
+gateway, so players keep its usual hostname while the gateway also serves your cluster servers.
+List it in `gateway.externalServers`:
+
+```yaml
+gateway:
+  externalServers:
+    - name: survival
+      hostnames: [play.example.com]
+      address: 192.168.1.50:25565
+      ports:
+        - { name: voice, protocol: UDP, port: 24454 }   # forwarded to 192.168.1.50:24454
+```
+
+* Its hostnames are routed before any `MinecraftServer`'s. A `MinecraftServer` that claims one
+  doesn't get it, and its status says why.
+* Each port is forwarded on the fixed public `port` to `target` (default: `address`' host, same
+  port). The operator adds it to the `cubeharbor-gateway-ports` Service and never allocates it to a
+  cluster server, so keep these ports outside `minecraft.portRange`. Its voice chat config stays as
+  it is: the public port didn't change.
+* When the server doesn't answer within 5 seconds, players get "Server is offline". The gateway
+  can't start it.
+* Gateway pods must reach `address` and every `target` (check firewalls on that machine).
+* `proxyProtocol: true` sends a PROXY v2 header, only if the server is set up to expect one.
+* Routing needs `router.mode: gateway`; the ports are forwarded with mc-router too.
+* For DNS, add its hostnames to `cloudflareDdns.records` (or your own DNS) and point them, like
+  your other servers, at the gateway.
 
 ### mc-router instead of the gateway
 

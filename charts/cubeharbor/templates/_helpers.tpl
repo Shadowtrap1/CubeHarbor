@@ -122,6 +122,11 @@ priorityClassName: {{ . }}
   - apiGroups: ["", events.k8s.io]
     resources: [events]
     verbs: [create, patch]
+{{- if .Values.externalDns.enabled }}
+  - apiGroups: [externaldns.k8s.io]
+    resources: [dnsendpoints]
+    verbs: [get, list, watch, create, patch, update, delete]
+{{- end }}
 {{- end -}}
 
 {{/* Namespaces the dashboard manages: its default namespace plus dashboard.allowedNamespaces. */}}

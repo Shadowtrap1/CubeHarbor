@@ -14,6 +14,7 @@ use anyhow::Result;
 use clap::Parser;
 use cubeharbor_core::MinecraftServer;
 use cubeharbor_core::cidr;
+use cubeharbor_core::external::{self, ExternalServer};
 use futures::StreamExt;
 use kube::runtime::reflector::{self, Store};
 use kube::runtime::{WatchStreamExt, watcher};
@@ -59,11 +60,16 @@ pub struct Config {
     /// Concurrent UDP sessions per forwarded port.
     #[arg(long, env = "MAX_UDP_SESSIONS", default_value_t = 4096)]
     pub max_udp_sessions: usize,
+    /// Servers outside the cluster, as JSON (see `cubeharbor_core::external`).
+    #[arg(long, env = "EXTERNAL_SERVERS", default_value = "")]
+    pub external_servers: String,
 }
 
 #[derive(Clone)]
 pub struct State {
     pub servers: Store<MinecraftServer>,
+    /// Servers outside the cluster. Their hostnames are routed before MinecraftServers'.
+    pub external: Vec<ExternalServer>,
     pub client: Client,
     pub cfg: Config,
     pub trusted_proxies: Vec<cidr::Cidr>,
@@ -89,6 +95,10 @@ async fn main() -> Result<()> {
     if cfg.accept_proxy_protocol && trusted_proxies.is_empty() {
         tracing::warn!("ACCEPT_PROXY_PROTOCOL is on without TRUSTED_PROXIES: any client can claim any source address");
     }
+    let external = external::parse(&cfg.external_servers)?;
+    for s in &external {
+        tracing::info!("external server {}: {} -> {}", s.name, s.hostnames.join(", "), s.address);
+    }
     let client = Client::try_default().await?;
     let api: Api<MinecraftServer> =
         if cfg.watch_namespace.is_empty() { Api::all(client.clone()) } else { Api::namespaced(client.clone(), &cfg.watch_namespace) };
@@ -110,6 +120,7 @@ async fn main() -> Result<()> {
 
     let state = Arc::new(State {
         servers: store,
+        external,
         client,
         trusted_proxies,
         connections: Arc::new(tokio::sync::Semaphore::new(cfg.max_connections.max(1))),
