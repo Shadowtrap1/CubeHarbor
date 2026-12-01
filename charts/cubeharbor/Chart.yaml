@@ -4,8 +4,8 @@ description: Minecraft servers on Kubernetes — Rust operator, hostname gateway
 type: application
 # persistentVolumeClaimRetentionPolicy on StatefulSets is on by default from 1.27.
 kubeVersion: ">=1.27.0-0"
-version: 0.1.0
-appVersion: "0.1.0"
+version: 0.2.0
+appVersion: "0.2.0"
 keywords: [minecraft, modpacks, operator, gameserver, voice-chat]
 home: https://github.com/Shadowtrap1/cubeharbor
 sources: [https://github.com/Shadowtrap1/cubeharbor]

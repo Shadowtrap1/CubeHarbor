@@ -546,7 +546,7 @@ dependencies = [
 
 [[package]]
 name = "cubeharbor"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -560,7 +560,7 @@ dependencies = [
 
 [[package]]
 name = "cubeharbor-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "k8s-openapi",
@@ -577,7 +577,7 @@ dependencies = [
 
 [[package]]
 name = "cubeharbor-dashboard"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "argon2",
@@ -602,7 +602,7 @@ dependencies = [
 
 [[package]]
 name = "cubeharbor-gateway"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -618,7 +618,7 @@ dependencies = [
 
 [[package]]
 name = "cubeharbor-installer"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "cubeharbor-core",
@@ -638,7 +638,7 @@ dependencies = [
 
 [[package]]
 name = "cubeharbor-operator"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -658,7 +658,7 @@ dependencies = [
 
 [[package]]
 name = "cubeharbor-runner"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "cubeharbor-core",
