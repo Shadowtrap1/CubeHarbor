@@ -4,3 +4,6 @@
 # Local smoke-test folders from the README
 /data/
 /etc/
+
+# nix-direnv
+/.direnv/

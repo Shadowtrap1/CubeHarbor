@@ -7,6 +7,8 @@ lines); read only the section you need via its headings.
 
 ## Commands
 
+Tools come from `flake.nix` (`nix develop`, or direnv); add new dev tools there.
+
 ```sh
 cargo test --workspace                                  # unit tests, no cluster needed
 cargo clippy --workspace --all-targets -- -D warnings   # CI lint (make lint)

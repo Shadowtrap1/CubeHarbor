@@ -4,7 +4,9 @@ Thanks for helping! Bug reports, docs fixes and pull requests are all welcome.
 
 ## Getting started
 
-You need a recent stable Rust toolchain, Helm 3 and (for images) Docker or Podman.
+You need a recent stable Rust toolchain, Helm 3 and (for images) Docker or Podman. With Nix,
+`nix develop` (or direnv, via `.envrc`) gives you all of that plus kubectl, kind, `gh`, `tea` and
+Claude Code; `nix develop .#msrv` pins Rust 1.88 to check the MSRV.
 
 ```sh
 cargo test --workspace          # unit tests
