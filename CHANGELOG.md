@@ -6,6 +6,8 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-06
+
 ### Added
 
 * `DeadlockServer` resource (`kubectl get dls`): a Deadlock dedicated server running the
