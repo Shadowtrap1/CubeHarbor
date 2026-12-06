@@ -1,0 +1,24 @@
+# A Deadlock dedicated server (Deadworks image: Valve's Windows server under Wine).
+#
+# First create the Secret with a Steam account that owns Deadlock. It is only used to download
+# the game files (about 35 GB) on first start:
+#
+#   kubectl -n cubeharbor create secret generic deadlock \
+#     --from-literal=STEAM_USERNAME=... --from-literal=STEAM_PASSWORD=... \
+#     --from-literal=SERVER_PASSWORD=...   # optional: password to join
+#
+# Players connect to <gateway IP>:<status.allocations[0].publicPort> (UDP), shown by
+# `kubectl get dls`.
+apiVersion: cubeharbor.dev/v1alpha1
+kind: DeadlockServer
+metadata:
+  name: arena
+  namespace: cubeharbor
+spec:
+  map: dl_streets
+  serverName: My Deadlock server
+  secret: deadlock
+  resources:
+    memory: 8Gi
+    gameStorage: 60Gi
+    storageClass: local-on-demand

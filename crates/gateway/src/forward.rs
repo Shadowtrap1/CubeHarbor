@@ -6,7 +6,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use cubeharbor_core::crd::Protocol;
+use cubeharbor_core::PublicPorts;
+use cubeharbor_core::crd::{PortAllocation, Protocol};
 use kube::ResourceExt;
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
 use tokio::task::JoinHandle;
@@ -20,6 +21,17 @@ const UDP_IDLE: Duration = Duration::from_secs(180);
 struct Target {
     backend: String,
     owner: String,
+}
+
+/// (`namespace/name`, service host, allocations) of servers that have a service.
+fn forwarded<S: PublicPorts + ResourceExt>(servers: &[Arc<S>]) -> Vec<(String, String, Vec<PortAllocation>)> {
+    servers
+        .iter()
+        .filter_map(|s| {
+            let svc = s.service()?.to_string();
+            Some((format!("{}/{}", s.namespace().unwrap_or_default(), s.name_any()), svc, s.allocations().to_vec()))
+        })
+        .collect()
 }
 
 /// Reconcile listeners with allocations every few seconds.
@@ -38,20 +50,20 @@ pub async fn run(state: Arc<State>) {
                 );
             }
         }
-        for s in state.servers.state() {
-            let Some(st) = &s.status else { continue };
-            let Some(svc) = &st.service else { continue };
-            for a in &st.allocations {
+        let mut servers = forwarded(&state.servers.state());
+        servers.extend(forwarded(&state.deadlock.state()));
+        for (owner, svc, allocations) in &servers {
+            for a in allocations {
                 if desired.contains_key(&(a.public_port, a.protocol)) {
                     // Allocated before the external server claimed the port; the external one keeps it.
-                    tracing::debug!("port {}/{} of {} is taken by an external server", a.public_port, a.protocol.as_str(), s.name_any());
+                    tracing::debug!("port {}/{} of {owner} is taken by an external server", a.public_port, a.protocol.as_str());
                     continue;
                 }
                 desired.insert(
                     (a.public_port, a.protocol),
                     Target {
                         backend: format!("{svc}:{}", a.container_port),
-                        owner: format!("{}/{} {}", s.namespace().unwrap_or_default(), s.name_any(), a.name),
+                        owner: format!("{owner} {}", a.name),
                     },
                 );
             }

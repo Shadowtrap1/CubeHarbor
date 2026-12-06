@@ -1,0 +1,158 @@
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: deadlockservers.cubeharbor.dev
+spec:
+  group: cubeharbor.dev
+  names:
+    kind: DeadlockServer
+    plural: deadlockservers
+    shortNames:
+    - dls
+    singular: deadlockserver
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .status.phase
+      name: Phase
+      type: string
+    - jsonPath: .status.allocations[0].publicPort
+      name: Port
+      type: integer
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: Auto-generated derived type for DeadlockServerSpec via `CustomResource`
+        properties:
+          spec:
+            properties:
+              env:
+                additionalProperties:
+                  type: string
+                description: Extra environment variables for the server (e.g. `AUTO_UPDATE`, `DEADWORKS_VERSION`).
+                type: object
+              image:
+                description: Server image. Defaults to the Deadworks image.
+                nullable: true
+                type: string
+              map:
+                description: Map to load (e.g. `dl_streets`). Defaults to the image's default.
+                nullable: true
+                type: string
+              nodeSelector:
+                additionalProperties:
+                  type: string
+                description: Merged over the operator-wide node selector.
+                type: object
+              paused:
+                default: false
+                description: Stop the server (scale to zero) but keep its volumes and port.
+                type: boolean
+              publicPort:
+                description: Pin the public UDP port instead of taking the lowest free one in the gateway's range.
+                maximum: 65535.0
+                minimum: 0.0
+                nullable: true
+                type: integer
+              resources:
+                default:
+                  dataStorage: 2Gi
+                  gameStorage: 60Gi
+                  memory: 8Gi
+                properties:
+                  cpu:
+                    nullable: true
+                    type: string
+                  dataStorage:
+                    default: 2Gi
+                    description: Volume for per-server state (mounted at `/data`).
+                    type: string
+                  gameStorage:
+                    default: 60Gi
+                    description: Volume for the game files (mounted at `/steam`).
+                    type: string
+                  memory:
+                    default: 8Gi
+                    type: string
+                  storageClass:
+                    nullable: true
+                    type: string
+                type: object
+              secret:
+                default: deadlock
+                description: |-
+                  Secret in the same namespace whose keys become the server's environment:
+                  `STEAM_USERNAME` and `STEAM_PASSWORD` (a Steam account that owns Deadlock, used only to
+                  download the game files), and optionally `SERVER_PASSWORD` and `RCON_PASSWORD`.
+                type: string
+              serverName:
+                description: Name shown in the server browser. Defaults to the resource name.
+                nullable: true
+                type: string
+            type: object
+          status:
+            nullable: true
+            properties:
+              allocations:
+                description: The game port. The server listens on its public port, so `containerPort == publicPort`.
+                items:
+                  properties:
+                    containerPort:
+                      maximum: 65535.0
+                      minimum: 0.0
+                      type: integer
+                    name:
+                      type: string
+                    protocol:
+                      enum:
+                      - TCP
+                      - UDP
+                      type: string
+                    publicPort:
+                      maximum: 65535.0
+                      minimum: 0.0
+                      type: integer
+                  required:
+                  - containerPort
+                  - name
+                  - protocol
+                  - publicPort
+                  type: object
+                type: array
+              message:
+                nullable: true
+                type: string
+              observedGeneration:
+                format: int64
+                nullable: true
+                type: integer
+              phase:
+                default: Pending
+                enum:
+                - Pending
+                - Installing
+                - Starting
+                - Running
+                - Sleeping
+                - Stopped
+                - Error
+                type: string
+              service:
+                description: In-cluster service the gateway forwards to.
+                nullable: true
+                type: string
+            type: object
+        required:
+        - spec
+        title: DeadlockServer
+        type: object
+        x-kubernetes-validations:
+        - message: 'metadata.name must be a DNS-1035 label of at most 52 characters: lower-case letters, digits and ''-'', starting with a letter'
+          rule: self.metadata.name.size() <= 52 && self.metadata.name.matches('^[a-z]([-a-z0-9]*[a-z0-9])?$')
+    served: true
+    storage: true
+    subresources:
+      status: {}

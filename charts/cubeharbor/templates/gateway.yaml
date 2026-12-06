@@ -14,7 +14,7 @@ rules:
   # Read routes only. The gateway faces the internet, so it can't change servers: wake-ups go
   # through the ConfigMap below, which the operator turns into a wake annotation.
   - apiGroups: [cubeharbor.dev]
-    resources: [minecraftservers]
+    resources: [minecraftservers, deadlockservers]
     verbs: [get, list, watch]
 ---
 apiVersion: rbac.authorization.k8s.io/v1

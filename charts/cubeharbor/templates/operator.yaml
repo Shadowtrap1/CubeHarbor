@@ -8,7 +8,7 @@ metadata:
 {{- $watch := .Values.minecraft.watchNamespace }}
 {{- $workloadRules := include "cubeharbor.operatorWorkloadRules" . }}
 ---
-# MinecraftServers are read cluster-wide (port allocation sees every server); everything the
+# MinecraftServers and DeadlockServers are read cluster-wide (port allocation sees every server); everything the
 # operator creates is limited to the watched namespace when one is set.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
@@ -17,10 +17,10 @@ metadata:
   labels: {{- include "cubeharbor.labels" . | nindent 4 }}
 rules:
   - apiGroups: [cubeharbor.dev]
-    resources: [minecraftservers]
+    resources: [minecraftservers, deadlockservers]
     verbs: [get, list, watch, patch, update]
   - apiGroups: [cubeharbor.dev]
-    resources: [minecraftservers/status]
+    resources: [minecraftservers/status, deadlockservers/status]
     verbs: [get, patch, update]
 {{- if not $watch }}
 {{ $workloadRules }}

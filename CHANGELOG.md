@@ -6,6 +6,14 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+* `DeadlockServer` resource (`kubectl get dls`): a Deadlock dedicated server running the
+  Deadworks image (Valve's Windows server under Wine). Its UDP game port comes from the same
+  public port range as voice chat and is forwarded by the gateway. A Steam account that owns
+  Deadlock downloads the game files on first start (see `examples/deadlockserver.yaml`). Apply
+  `charts/cubeharbor/crds/deadlockservers.yaml` before upgrading.
+
 ## [0.2.0] - 2026-12-01
 
 ### Added

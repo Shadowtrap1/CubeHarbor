@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use clap::Parser;
-use cubeharbor_core::MinecraftServer;
+use cubeharbor_core::{DeadlockServer, MinecraftServer};
 use cubeharbor_core::cidr;
 use cubeharbor_core::external::{self, ExternalServer};
 use futures::StreamExt;
@@ -68,6 +68,8 @@ pub struct Config {
 #[derive(Clone)]
 pub struct State {
     pub servers: Store<MinecraftServer>,
+    /// Deadlock servers: only their public ports are forwarded.
+    pub deadlock: Store<DeadlockServer>,
     /// Servers outside the cluster. Their hostnames are routed before MinecraftServers'.
     pub external: Vec<ExternalServer>,
     pub client: Client,
@@ -115,11 +117,27 @@ async fn main() -> Result<()> {
             })
             .await;
     });
+    // Not awaited: without the DeadlockServer CRD this store stays empty and only logs watch errors.
+    let deadlock_api: Api<DeadlockServer> =
+        if cfg.watch_namespace.is_empty() { Api::all(client.clone()) } else { Api::namespaced(client.clone(), &cfg.watch_namespace) };
+    let (deadlock, deadlock_writer) = reflector::store();
+    tokio::spawn(async move {
+        reflector::reflector(deadlock_writer, watcher(deadlock_api, watcher::Config::default()))
+            .default_backoff()
+            .touched_objects()
+            .for_each(|r| async move {
+                if let Err(e) = r {
+                    tracing::debug!("DeadlockServer watch error: {e}");
+                }
+            })
+            .await;
+    });
     store.wait_until_ready().await?;
     tracing::info!("cubeharbor-gateway {} ready, {} servers known", env!("CARGO_PKG_VERSION"), store.state().len());
 
     let state = Arc::new(State {
         servers: store,
+        deadlock,
         external,
         client,
         trusted_proxies,

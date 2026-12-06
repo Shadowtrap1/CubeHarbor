@@ -3,6 +3,7 @@
 pub mod cidr;
 pub mod compose;
 pub mod crd;
+pub mod deadlock;
 pub mod defaults;
 pub mod external;
 pub mod java;
@@ -12,6 +13,34 @@ pub mod rcon;
 pub mod sources;
 
 pub use crd::{Loader, MinecraftServer, MinecraftServerSpec, MinecraftServerStatus};
+pub use deadlock::{DeadlockServer, DeadlockServerSpec, DeadlockServerStatus};
+
+/// A server resource whose public ports the gateway forwards. Every game's resource implements
+/// it, so port allocation, the gateway's ports Service and forwarding treat all games alike.
+pub trait PublicPorts {
+    /// Allocated public ports (from the status).
+    fn allocations(&self) -> &[crd::PortAllocation];
+    /// In-cluster service host the gateway forwards to.
+    fn service(&self) -> Option<&str>;
+}
+
+impl PublicPorts for MinecraftServer {
+    fn allocations(&self) -> &[crd::PortAllocation] {
+        self.status.as_ref().map(|s| s.allocations.as_slice()).unwrap_or_default()
+    }
+    fn service(&self) -> Option<&str> {
+        self.status.as_ref()?.service.as_deref()
+    }
+}
+
+impl PublicPorts for DeadlockServer {
+    fn allocations(&self) -> &[crd::PortAllocation] {
+        self.status.as_ref().map(|s| s.allocations.as_slice()).unwrap_or_default()
+    }
+    fn service(&self) -> Option<&str> {
+        self.status.as_ref()?.service.as_deref()
+    }
+}
 pub use reqwest;
 
 /// Well-known labels and annotations.

@@ -5,7 +5,7 @@ use anyhow::{Context as _, Result};
 use cubeharbor_core::crd::{
     MINECRAFT_PORT, MinecraftServer, MinecraftServerStatus, Phase, Players, PortAllocation, effective_hostnames,
 };
-use cubeharbor_core::labels;
+use cubeharbor_core::{PublicPorts, labels};
 use cubeharbor_core::plan::hash_json;
 use cubeharbor_core::protocol;
 use cubeharbor_core::sources::{Http, resolve};
@@ -36,7 +36,7 @@ pub struct Ctx {
 pub struct Error(#[from] anyhow::Error);
 
 /// Minute precision: status patches with an unchanged timestamp are no-ops and don't re-trigger reconciles.
-fn now() -> String {
+pub(crate) fn now() -> String {
     let secs = jiff::Timestamp::now().as_second() / 60 * 60;
     jiff::Timestamp::from_second(secs).map(|t| t.to_string()).unwrap_or_default()
 }
@@ -97,12 +97,12 @@ fn status_patch(status: &MinecraftServerStatus) -> Result<serde_json::Value> {
 /// Refuse to take over an object this MinecraftServer does not own. Server-side apply with
 /// `force` would otherwise silently adopt e.g. an unrelated Service or Secret that happens to
 /// share the name.
-async fn ensure_ours<K>(api: &Api<K>, name: &str, mcs: &MinecraftServer) -> Result<Option<K>>
+pub(crate) async fn ensure_ours<K>(api: &Api<K>, name: &str, owner: &impl Resource) -> Result<Option<K>>
 where
     K: Resource<DynamicType = ()> + Clone + DeserializeOwned + std::fmt::Debug,
 {
     let Some(obj) = api.get_opt(name).await? else { return Ok(None) };
-    let uid = mcs.uid().unwrap_or_default();
+    let uid = owner.meta().uid.clone().unwrap_or_default();
     if !obj.owner_references().iter().any(|o| o.uid == uid) {
         anyhow::bail!("{} {name} already exists and is not owned by this server; refusing to take it over", K::kind(&()));
     }
@@ -207,15 +207,9 @@ async fn reconcile_inner(mcs: &MinecraftServer, ctx: &Ctx, ns: &str, name: &str,
             });
         }
         let mut used: Used = cubeharbor_core::external::used_ports(&cfg.external).into_iter().collect();
-        for other in servers {
-            if other.namespace().as_deref() == Some(ns) && other.name_any() == name {
-                continue;
-            }
-            let owner = format!("{}/{}", other.namespace().unwrap_or_default(), other.name_any());
-            for a in other.status.iter().flat_map(|s| &s.allocations) {
-                used.insert((a.public_port, a.protocol), owner.clone());
-            }
-        }
+        let uid = mcs.uid().unwrap_or_default();
+        ports::add_used(&mut used, &servers.items, &uid);
+        ports::add_used(&mut used, &crate::deadlock::list_all(client).await?, &uid);
         status.allocations = ports::allocate(name, &spec.port_requests(), &status.allocations, &used, cfg.port_range())?;
         // Persist right away so concurrent reconciles see the allocation.
         mcs_api
@@ -365,7 +359,7 @@ async fn reconcile_inner(mcs: &MinecraftServer, ctx: &Ctx, ns: &str, name: &str,
 }
 
 /// Derive a phase from the server pod.
-fn pod_phase(pod: Option<&Pod>) -> (Phase, Option<String>) {
+pub(crate) fn pod_phase(pod: Option<&Pod>) -> (Phase, Option<String>) {
     let Some(pod) = pod else { return (Phase::Pending, Some("waiting for pod".into())) };
     if pod.metadata.deletion_timestamp.is_some() {
         return (Phase::Pending, Some("restarting".into()));
@@ -485,7 +479,11 @@ pub async fn sync_gateway_ports(ctx: &Ctx) -> Result<()> {
         .flat_map(|s| &s.ports)
         .map(|p| PortAllocation { name: p.name.clone(), protocol: p.protocol, container_port: p.public_port, public_port: p.public_port })
         .collect();
-    let allocations = external.iter().chain(servers.iter().flat_map(|m| m.status.iter().flat_map(|s| &s.allocations)));
+    let deadlock = crate::deadlock::list_all(&ctx.client).await?;
+    let allocations = external
+        .iter()
+        .chain(servers.iter().flat_map(|m| m.allocations()))
+        .chain(deadlock.iter().flat_map(|d| d.allocations()));
     let mut ports = gateway_service_ports(allocations);
     let api: Api<Service> = Api::namespaced(ctx.client.clone(), &cfg.gateway_namespace);
     if ports.is_empty() {

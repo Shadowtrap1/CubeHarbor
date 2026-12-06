@@ -1,7 +1,8 @@
 # CubeHarbor
 
-Kubernetes operator platform for Minecraft servers (Rust workspace + Helm chart). One CRD,
-`MinecraftServer` (`cubeharbor.dev/v1alpha1`, short name `mcs`). The README is user docs (700
+Kubernetes operator platform for game servers (Rust workspace + Helm chart). CRDs in
+`cubeharbor.dev/v1alpha1`: `MinecraftServer` (`mcs`, the full-featured one) and `DeadlockServer`
+(`dls`, Deadworks image, UDP port forwarded by the gateway). The README is user docs (700
 lines); read only the section you need via its headings.
 
 ## Commands
@@ -9,7 +10,7 @@ lines); read only the section you need via its headings.
 ```sh
 cargo test --workspace                                  # unit tests, no cluster needed
 cargo clippy --workspace --all-targets -- -D warnings   # CI lint (make lint)
-make crd                                                # regen CRD YAML after crd.rs/defaults.rs changes
+cargo run -q -p cubeharbor -- crd <minecraft|deadlock>  # what `make crd` writes to charts/cubeharbor/crds/
 make chart-lint                                         # helm lint + template
 ```
 
@@ -29,6 +30,7 @@ except `crates/cli` which is `cubeharbor`).
 | Reconcile loop, status, phases                | `crates/operator/src/reconcile.rs` (`reconcile_inner`)  |
 | Generated k8s objects (StatefulSet, Service…) | `crates/operator/src/resources.rs`                      |
 | Public port allocation (voice, Bedrock)       | `crates/operator/src/ports.rs`                          |
+| Deadlock CRD / reconcile                      | `crates/core/src/deadlock.rs`, `crates/operator/src/deadlock.rs` |
 | Cloudflare dynamic DNS                        | `crates/operator/src/dns.rs`                            |
 | Operator env/config                           | `crates/operator/src/config.rs`                         |
 | Hostname routing / L4 forwarding              | `crates/gateway/src/{minecraft,forward}.rs`             |
@@ -46,10 +48,18 @@ Data flow: dashboard/compose/kubectl create `MinecraftServer` → operator resol
 prepares `/data` from the plan → `runner` starts the server → `gateway` routes players by
 hostname on 25565 and forwards allocated extra ports.
 
+## Adding a game
+
+Follow `DeadlockServer`: a CRD module in `core/src/<game>.rs`, `impl PublicPorts` in
+`core/src/lib.rs` (port allocation, the gateway ports Service and forwarding all go through
+that trait), a reconciler in `operator/src/<game>.rs` with a second `Controller` in
+`operator/src/main.rs`, a reflector store in `gateway/src/main.rs`, a `crd` CLI kind, chart RBAC
+in `templates/{operator,gateway}.yaml`, and the CRD diff in the three CI workflows.
+
 ## Rules
 
-- CRD changes: run `make crd` and commit `charts/cubeharbor/crds/minecraftservers.yaml`; CI
-  fails when it's stale. The CEL name rule in `crd.rs` must stay in sync with `check_server_name`.
+- CRD changes: run `make crd` and commit `charts/cubeharbor/crds/*.yaml`; CI fails when they're
+  stale. The CEL name rule in `crd.rs` must stay in sync with `check_server_name`.
 - New chart values get a `# --` doc comment in `values.yaml`; new site options go in
   `examples/site.yaml`.
 - Add a line under "Unreleased" in `CHANGELOG.md` for user-visible changes.

@@ -16,10 +16,21 @@ struct Cli {
     cmd: Cmd,
 }
 
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum CrdKind {
+    /// MinecraftServer
+    Minecraft,
+    /// DeadlockServer
+    Deadlock,
+}
+
 #[derive(Subcommand)]
 enum Cmd {
-    /// Print the MinecraftServer CustomResourceDefinition.
-    Crd,
+    /// Print a CustomResourceDefinition.
+    Crd {
+        #[arg(value_enum, default_value_t = CrdKind::Minecraft)]
+        kind: CrdKind,
+    },
     /// Convert a compose file (cubeharbor or docker-compose) into MinecraftServer manifests.
     Render {
         /// One or more compose files; several are imported together (e.g. servers/*/compose.yaml).
@@ -115,8 +126,11 @@ fn split_addr(addr: &str, default_port: u16) -> (String, u16) {
 #[tokio::main]
 async fn main() -> Result<()> {
     match Cli::parse().cmd {
-        Cmd::Crd => {
-            let mut crd = serde_json::to_value(MinecraftServer::crd())?;
+        Cmd::Crd { kind } => {
+            let mut crd = match kind {
+                CrdKind::Minecraft => serde_json::to_value(MinecraftServer::crd())?,
+                CrdKind::Deadlock => serde_json::to_value(cubeharbor_core::DeadlockServer::crd())?,
+            };
             strip_formats(&mut crd);
             print!("{}", serde_norway::to_string(&crd)?)
         }

@@ -6,10 +6,26 @@
 use std::collections::{BTreeSet, HashMap};
 
 use anyhow::{Result, bail};
+use cubeharbor_core::PublicPorts;
 use cubeharbor_core::crd::{PortAllocation, PortRequest};
+use kube::ResourceExt;
 
 /// Ports in use by *other* servers, keyed by (port, protocol) -> owner.
 pub type Used = HashMap<(u16, cubeharbor_core::crd::Protocol), String>;
+
+/// Record the allocations of `servers` (of any game) in `used`, except those of the server with
+/// UID `skip`, the one being allocated for.
+pub fn add_used<'a, S: PublicPorts + ResourceExt + 'a>(used: &mut Used, servers: impl IntoIterator<Item = &'a S>, skip: &str) {
+    for other in servers {
+        if other.uid().as_deref() == Some(skip) {
+            continue;
+        }
+        let owner = format!("{}/{}", other.namespace().unwrap_or_default(), other.name_any());
+        for a in other.allocations() {
+            used.insert((a.public_port, a.protocol), owner.clone());
+        }
+    }
+}
 
 /// Allocate ports for `requests`, keeping existing allocations when they still match.
 pub fn allocate(

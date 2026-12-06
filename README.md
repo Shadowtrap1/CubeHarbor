@@ -63,7 +63,7 @@ them yourself or with AI help, as long as you've tested them.
 | Crate | Binary / image | Role |
 |---|---|---|
 | `crates/core` | – | CRD types, compose parser, Minecraft protocol (handshake, SLP, PROXY v2), RCON, Mojang/Modrinth/CurseForge clients, version resolution |
-| `crates/operator` | `cubeharbor-operator` | Reconciles `MinecraftServer` → Secret, ConfigMap (install plan), Service, StatefulSet, Ingress. Port allocation, status, player polling, auto-sleep, gateway port Service, optional Cloudflare DNS updates |
+| `crates/operator` | `cubeharbor-operator` | Reconciles `MinecraftServer` (and `DeadlockServer` → Service, StatefulSet) → Secret, ConfigMap (install plan), Service, StatefulSet, Ingress. Port allocation, status, player polling, auto-sleep, gateway port Service, optional Cloudflare DNS updates |
 | `crates/gateway` | `cubeharbor-gateway` | Hostname routing on 25565 (Forge/FML suffixes handled), offline/sleeping status replies, wake-on-join, dynamic TCP/UDP forwarders |
 | `crates/dashboard` | `cubeharbor-dashboard` | Server-rendered UI (axum + maud): list/start/stop/restart/delete, quick create with modpack search, compose preview/apply, live logs (SSE), RCON console, spec editor, JSON API |
 | `crates/installer` | in `cubeharbor-server` | Init container: installs vanilla/Paper/Purpur/Fabric/Quilt/Forge/NeoForge, Modrinth `.mrpack`, CurseForge packs (server pack or manifest), extra mods with dependency resolution, writes configs |
@@ -420,6 +420,15 @@ curl -H "Authorization: Bearer $TOKEN" --data-binary @network.yaml 'https://cube
   sends PROXY to the gateway, set `gateway.acceptProxyProtocol`.
 * **Sleeping servers** still show up in the server list ("Sleeping — join to wake it up").
   When someone joins, the gateway starts the server and tells the player to retry in a minute.
+
+### Deadlock servers
+
+A `DeadlockServer` runs a Deadlock dedicated server. Valve publishes no Linux server, so it uses
+the [Deadworks](https://github.com/Deadworks-net/deadworks) image, which runs the Windows server
+under Wine. The game port (UDP) gets a public port from `minecraft.portRange` and is forwarded
+by the gateway like voice chat ports; the server listens on that same port. A Steam account
+that owns Deadlock downloads the game files (about 35 GB) on first start, from the Secret named
+in `spec.secret`. See [`examples/deadlockserver.yaml`](examples/deadlockserver.yaml).
 
 ### Servers outside the cluster
 

@@ -1,6 +1,7 @@
-//! cubeharbor-operator: reconciles `MinecraftServer` resources into running servers.
+//! cubeharbor-operator: reconciles `MinecraftServer` and `DeadlockServer` resources into running servers.
 
 mod config;
+mod deadlock;
 mod dns;
 mod ports;
 mod reconcile;
@@ -11,7 +12,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Result;
-use cubeharbor_core::MinecraftServer;
+use cubeharbor_core::{DeadlockServer, MinecraftServer};
 use cubeharbor_core::sources::Http;
 use futures::StreamExt;
 use k8s_openapi::api::apps::v1::StatefulSet;
@@ -72,20 +73,34 @@ async fn main() -> Result<()> {
         (Api::namespaced(client.clone(), ns), Api::namespaced(client.clone(), ns), Api::namespaced(client.clone(), ns), Api::namespaced(client.clone(), ns), Api::namespaced(client.clone(), ns))
     };
     let owned = watcher::Config::default().labels(&format!("{}={}", cubeharbor_core::labels::MANAGED_BY, cubeharbor_core::labels::MANAGER));
+    let deadlock_servers: Api<DeadlockServer> =
+        if cfg.watch_namespace.is_empty() { Api::all(client.clone()) } else { Api::namespaced(client.clone(), &cfg.watch_namespace) };
 
-    Controller::new(servers, watcher::Config::default())
-        .owns(sts, owned.clone())
-        .owns(svc, owned.clone())
+    let minecraft = Controller::new(servers, watcher::Config::default())
+        .owns(sts.clone(), owned.clone())
+        .owns(svc.clone(), owned.clone())
         .owns(cm, owned.clone())
-        .owns(sec, owned)
+        .owns(sec, owned.clone())
         .shutdown_on_signal()
-        .run(reconcile, error_policy, ctx)
+        .run(reconcile, error_policy, ctx.clone())
         .for_each(|res| async move {
             if let Err(e) = res {
                 tracing::debug!("reconcile: {e}");
             }
-        })
-        .await;
+        });
+    // Without the DeadlockServer CRD this controller only logs watch errors; Minecraft servers
+    // are unaffected.
+    let deadlock = Controller::new(deadlock_servers, watcher::Config::default())
+        .owns(sts, owned.clone())
+        .owns(svc, owned)
+        .shutdown_on_signal()
+        .run(deadlock::reconcile, deadlock::error_policy, ctx)
+        .for_each(|res| async move {
+            if let Err(e) = res {
+                tracing::debug!("Deadlock reconcile: {e}");
+            }
+        });
+    futures::join!(minecraft, deadlock);
     Ok(())
 }
 

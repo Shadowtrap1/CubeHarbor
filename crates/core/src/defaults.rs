@@ -34,6 +34,14 @@ pub const AUTO_SLEEP_IDLE_MINUTES: u32 = 15;
 
 /// Server image repository. The tag is `<tag>-java<N>`.
 pub const SERVER_IMAGE: &str = "ghcr.io/shadowtrap1/cubeharbor-server";
+/// Deadlock server image (Deadworks: Valve's Windows server under Wine).
+pub const DEADLOCK_IMAGE: &str = "ghcr.io/deadworks-net/deadworks:latest";
+/// Deadlock server memory limit.
+pub const DEADLOCK_MEMORY: &str = "8Gi";
+/// Deadlock game files volume (the game is about 35 GB).
+pub const DEADLOCK_GAME_STORAGE: &str = "60Gi";
+/// Deadlock per-server state volume.
+pub const DEADLOCK_DATA_STORAGE: &str = "2Gi";
 /// Pool of public ports for voice chat, Bedrock and other extra ports.
 pub const PORT_RANGE: &str = "25600-25699";
 /// Fallback start of the range when `PORT_RANGE` can't be parsed.
